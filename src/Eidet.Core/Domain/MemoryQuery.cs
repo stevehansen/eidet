@@ -41,4 +41,13 @@ public class MemorySearchResult
     public DriftReview? Drift { get; set; }
     public MemoryProvenance Provenance { get; set; } = MemoryProvenance.Unknown;
     public bool IsQuarantined { get; set; }
+
+    /// <summary>The memory is in the short-term, unverified tier (<see cref="MemoryEntry.Pending"/>).</summary>
+    public bool IsPending { get; set; }
+
+    /// <summary>The key id the memory's signature names, if it carries one.</summary>
+    public string? SignerKeyId { get; set; }
+
+    /// <summary>What the signature turned out to be on this read. Derived, never stored.</summary>
+    public Signatures.SignatureStatus SignatureStatus { get; set; }
 }

@@ -52,7 +52,8 @@ After `eidet install`, the service autostarts at login and your AI clients can u
 - **< 600 token wake-up**: L0 identity + L1 top-K context at session start. Minimal overhead.
 - **Hybrid search**: Vector + full-text + metadata in a single round-trip.
 - **Self-improving**: Echo/fizzle feedback loop tunes recall quality over time.
-- **Privacy-absolute**: Secret scanning gate, localhost-only API, no data leaves the machine.
+- **Privacy-absolute**: Secret scanning gate, localhost-only API, no data leaves the machine (unless you opt in to a [remote source](docs/remote-sources.md)).
+- **Optional remote sources**: Merge an external, signed memory store into recall — unverified (*pending*) memories downranked and kept out of the wake-up, a pluggable vouch policy, and ML-DSA entry signatures checked against keys you pin. Off by default. See [Remote sources](docs/remote-sources.md).
 - **Always running**: System service (scheduled task / launchd / systemd) with managed updates.
 - **Rich TUI**: Interactive setup, connection testing, troubleshooting — built for developers AND AI agents.
 
@@ -104,6 +105,7 @@ Team sync, remote backup, and collaboration features are designed but deferred t
 | [Service Spec](docs/specs/ServiceSpec.md) | Local daemon, MCP/REST hosting, RavenDB, installation, TUI, Docker, configuration |
 | [Sync Spec](docs/specs/SyncSpec.md) | *(Future)* Remote sync, E2E encryption, team sharing, orchestrator options |
 | [Integration Spec](docs/specs/IntegrationSpec.md) | Claude Code, Claude Desktop, TerminalHost, Docker containers, CI/CD |
+| [Remote sources](docs/remote-sources.md) | Remote memory stores, pending memories, vouch policy, entry signatures — config and HTTP protocol |
 
 ## Project Structure
 

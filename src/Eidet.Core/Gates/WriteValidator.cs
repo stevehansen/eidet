@@ -63,6 +63,9 @@ public static class WriteValidator
         var v = Validate(opts.Content, opts.Type);
         if (!v.Passed) return EntryBuildResult.Rejected(v.Reason ?? "rejected");
 
+        if (opts.Signature is { } signature && SignatureShapeProblem(signature) is { } problem)
+            return EntryBuildResult.Rejected(problem);
+
         var resolvedProvenance = opts.Provenance ?? ProvenanceResolver.FromSource(opts.Source);
         var now = DateTime.UtcNow;
         var entry = new MemoryEntry
@@ -92,8 +95,24 @@ public static class WriteValidator
             DerivedFrom = opts.DerivedFrom?.ToList() ?? [],
             Entities = EntityExtractor.Extract(opts.Content),
             OneLiner = EntityExtractor.GenerateHeuristicOneLiner(opts.Content),
+            Pending = opts.Pending,
+            Signature = opts.Signature,
         };
         return EntryBuildResult.Built(entry);
+    }
+
+    /// <summary>
+    /// Shape only — whether the signature is genuine is decided on every read against pinned keys, never at
+    /// write time, so a key pinned later still verifies an older entry and a key unpinned later stops doing so.
+    /// </summary>
+    private static string? SignatureShapeProblem(EntrySignature s)
+    {
+        if (string.IsNullOrWhiteSpace(s.Algorithm) || string.IsNullOrWhiteSpace(s.KeyId)
+            || string.IsNullOrWhiteSpace(s.Form) || string.IsNullOrWhiteSpace(s.Value))
+            return "Signature needs algorithm, keyId, form and value.";
+        try { Convert.FromBase64String(s.Value); }
+        catch (FormatException) { return "Signature value must be base64."; }
+        return null;
     }
 
     /// <summary>

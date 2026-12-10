@@ -71,7 +71,20 @@ These are useful for Docker and CI/CD environments.
 | `memory.autoIntakeOnFirstSession` | bool | `true` | Auto-ingest project files on first MCP session |
 | `memory.crossRepoRecallEnabled` | bool | `true` | Include cross-repo results in recall |
 | `memory.stalenessWarningDays` | int | `7` | Days before adding staleness warnings |
-| `memory.recallCacheEnabled` | bool | `true` | Cache recall results (5-min TTL) |
+| `memory.recallCacheEnabled` | bool | `true` | Cache recall results (5-min TTL); off while a remote source is configured |
+| `memory.pendingTtlDays` | int | `30` | Days before a pending (unverified) memory expires unless vouched for |
+| `memory.vouchAfterEchoes` | int | `3` | Echoes after which the built-in vouch policy establishes a pending memory (`0` = never) |
+
+### remote
+
+Opt-in remote memory sources and signature verification. Empty by default. See [Remote sources](remote-sources.md) for the HTTP protocol and semantics.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `remote.sources` | array | `[]` | `{ name, url, bearerTokenEnv }` — stores queried at recall time. `name` matches `^[A-Za-z0-9._-]+$`; `url` must be https except on loopback; `bearerTokenEnv` names an environment variable holding an optional bearer token |
+| `remote.timeoutMs` | int | `3000` | Per-source timeout; a slow source contributes nothing |
+| `remote.canonicalForms` | array | `[]` | `{ name, entryPrefix, envelopePrefix }` — line canonical forms signatures may name |
+| `remote.trustedKeys` | array | `[]` | `{ keyId, algorithm, publicKey }` — pinned signer keys (`ML-DSA-44/65/87`, base64 DER SPKI) |
 
 ### maintenance
 

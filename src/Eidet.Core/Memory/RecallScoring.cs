@@ -316,6 +316,8 @@ public static class RecallScoring
         Drift = entry.Drift,
         Provenance = entry.Provenance,
         IsQuarantined = entry.Quarantine is { Released: false },
+        IsPending = entry.Pending,
+        SignerKeyId = entry.Signature?.KeyId,
     };
 
     public static int EstimateTokens(int charCount) => (int)Math.Ceiling(charCount / 4.0);

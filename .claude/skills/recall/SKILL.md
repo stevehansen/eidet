@@ -47,6 +47,10 @@ trust; this domain only multiplies by it.
   consolidation output at median word overlap 0.25). The cap is asymmetric on purpose; do not
   generalise it to all sources. The L1 candidate pool is 120 so the freed slots can backfill.
 - **De-boost, never hide** — every policy term is multiplicative.
+- **Pending is recall-only** (`0.3` multiplier, never in L1). The exclusion is in the store's
+  `GetTopScoredAsync`, so every established-corpus reader inherits it.
+- **A configured remote source disables the recall cache** (its state is invisible to generation
+  tokens). Remote hits are ranked by the same policy step as local ones.
 
 ## Key files / reuse
 

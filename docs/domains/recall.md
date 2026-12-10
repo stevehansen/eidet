@@ -164,8 +164,21 @@ expansion follows edges somebody **authored**; cue expansion follows entities en
   characters, ~7,200 tokens) outranked the rest and abandoned the 114 short candidates behind it.
   Skipping costs one good line; stopping costs the wake-up. Truncating the line instead would violate
   L1's one-liner contract and cut a procedure mid-step.
-- **Recall de-boosts, never hides.** Non-local, low-trust, negative-ROI, and quarantined memories all
-  survive with a multiplied-down score.
+- **Recall de-boosts, never hides.** Non-local, low-trust, negative-ROI, quarantined and pending
+  memories all survive with a multiplied-down score.
+- **Pending memories are recall-only.** A pending memory takes a `0.3` multiplier in recall and is
+  labelled `pending`; it never reaches L1 Context. The exclusion lives in the store
+  (`GetTopScoredAsync` returns the *established* corpus), not in each caller, so wake-up, export,
+  Canon, consolidation, dedup and reflection all inherit it — an unverified memory cannot be laundered
+  into a synthesis.
+- **Remote hits go through the same policy as local ones.** They are ranked by the same `Rank` step
+  (trust, de-boosts, signature status) before type budgets, with the source's score clamped to `[0,1]`
+  as relevance. Remote sources join only cross-repo recalls with a non-refuting valence.
+- **A configured remote source turns the recall cache off.** Remote state is invisible to the local
+  generation tokens, so a cached result could hide a remote change; `TryGet` still runs to observe
+  generations, but nothing is served from or written to the cache.
+- **A signature status is shown, never trusted blindly.** `signed=<keyId>(valid|invalid|unverifiable)`
+  is rendered for any signed hit; only `valid` against a pinned key affects trust (**writepath**).
 
 ## Key files
 

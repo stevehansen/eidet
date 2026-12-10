@@ -15,7 +15,8 @@ public class Memories_CountByType : AbstractIndexCreationTask<MemoryEntry, Memor
     public Memories_CountByType()
     {
         Map = entries => from e in entries
-            where e.Validity.ValidUntil == null
+            // Pending (short-term, unverified) memories are not part of the wake-up identity line.
+            where e.Validity.ValidUntil == null && e.Pending != true
             select new Result
             {
                 RepoId = e.RepoId,

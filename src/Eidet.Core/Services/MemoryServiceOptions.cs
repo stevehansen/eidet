@@ -18,6 +18,13 @@ public sealed record StoreOptions(string RepoId, string Content, MemoryType Type
     /// <see cref="Domain.MemoryEntry.DerivedFrom"/> by <c>WriteValidator.BuildEntry</c> so a synthesis can
     /// record its provenance graph without a second write or a bypass of the gate.</summary>
     public IReadOnlyList<string>? DerivedFrom { get; init; }
+
+    /// <summary>Store in the short-term, unverified tier: downranked in recall, kept out of the wake-up
+    /// context, and expiring unless vouched for (see <see cref="Memory.IVouchPolicy"/>).</summary>
+    public bool Pending { get; init; }
+
+    /// <summary>Optional detached signature to store with the entry. Shape-checked on write, verified on read.</summary>
+    public EntrySignature? Signature { get; init; }
 }
 
 /// <summary>20% surface for <see cref="MemoryService.RecallAsync(string, RecallOptions, CancellationToken)"/>.</summary>

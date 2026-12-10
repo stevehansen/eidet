@@ -80,16 +80,25 @@ public static class MemoryTrust
     /// (<c>base + (1 - base) · echo/(echo + fizzle + K)</c>), then multiplies by the content
     /// commitment factor.
     /// </summary>
-    public static double Factor(MemoryEntry entry) => Explain(entry).Factor;
+    public static double Factor(MemoryEntry entry, bool signatureVerified = false) =>
+        Explain(entry, signatureVerified).Factor;
 
     /// <summary>
     /// The same computation as <see cref="Factor"/> with every term exposed — for forensics on a single
     /// memory ("why is this distrusted?"), not for the recall loop. <see cref="Factor"/> delegates here so
     /// there is exactly ONE definition of the algebra to keep correct.
     /// </summary>
-    public static TrustBreakdown Explain(MemoryEntry entry)
+    /// <param name="signatureVerified">
+    /// Whether the entry's signature verified against a pinned key on this read (never a stored claim). It
+    /// lifts exactly one case: an ESTABLISHED (not pending) <see cref="MemoryProvenance.Remote"/> entry, whose
+    /// floor goes to full trust because a key this install pinned vouched for those exact bytes. Every other
+    /// provenance ignores it — a signature on a local write says who wrote it, not that it is true.
+    /// </param>
+    public static TrustBreakdown Explain(MemoryEntry entry, bool signatureVerified = false)
     {
-        var provenanceFloor = ProvenanceTrust(entry.Provenance);
+        var provenanceFloor = entry is { Provenance: MemoryProvenance.Remote, Pending: false } && signatureVerified
+            ? 1.0
+            : ProvenanceTrust(entry.Provenance);
         var typeFloor = TypeTrust(entry.Type);
         var floor = Math.Min(provenanceFloor, typeFloor);
         var lift = entry.EchoCount / (double)(entry.EchoCount + entry.FizzleCount + EchoSmoothing);
@@ -121,7 +130,7 @@ public static class MemoryTrust
         // Repo-file intake sits on its own floor between the two: see IntakeTrust for why local files
         // are not the remote-import surface, and for the measurement that fixed the value.
         MemoryProvenance.Intake => IntakeTrust,
-        MemoryProvenance.Pack or MemoryProvenance.Reflection => ImportTrust,
+        MemoryProvenance.Pack or MemoryProvenance.Reflection or MemoryProvenance.Remote => ImportTrust,
         // EXACTLY the import floor, never the intake floor: the pack-import clamp in MarkdownPackFormat
         // compares provenance floors, so lifting Unknown would let a pack declare its way past Pack.
         MemoryProvenance.Unknown => ImportTrust,

@@ -4,6 +4,7 @@ using Eidet.Core.Enrichment;
 using Eidet.Core.LooseEnds;
 using Eidet.Core.LooseEnds.Promotion;
 using Eidet.Core.Maintenance;
+using Eidet.Core.Remote;
 using Eidet.Core.Services;
 using Eidet.Core.Storage;
 using Eidet.Service.Mcp;
@@ -42,6 +43,7 @@ public sealed class McpCommand : AsyncCommand<McpCommand.Settings>
             var looseEndStore = new RavenLooseEndStore(store);
             var looseEndSvc = new LooseEndService(looseEndStore, new MemoryServicePromotionAdapter(memorySvc), TimeProvider.System);
             memorySvc.LooseEnds = looseEndSvc;
+            RemoteSetup.Configure(memorySvc, config, RemoteHttp.Client);
 
             var intakeSvc = new IntakeService(eidetStore, memorySvc);
             var consolidationEngine = new ConsolidationEngine(eidetStore, enrichment, memorySvc);

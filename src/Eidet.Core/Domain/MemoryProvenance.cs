@@ -27,4 +27,14 @@ public enum MemoryProvenance
     /// Trusted no more than an imported memory; see <c>MemoryTrust.ProvenanceTrust</c>.
     /// </summary>
     Unknown,
+
+    /// <summary>
+    /// Read from a remote memory source at recall time and never stored locally (see
+    /// <c>Eidet.Core.Remote.RemoteRecall</c>). Sits on the import floor like <see cref="Pack"/>: the bytes came
+    /// over the wire. The one way past that floor is an established remote entry whose signature verifies
+    /// against a pinned key — see <c>MemoryTrust.Explain</c>.
+    ///
+    /// Appended after <see cref="Unknown"/> for the same ordinal-stability reason.
+    /// </summary>
+    Remote,
 }
