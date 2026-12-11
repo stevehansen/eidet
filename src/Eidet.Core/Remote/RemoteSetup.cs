@@ -25,6 +25,11 @@ public static class RemoteSetup
         var forms = new List<ICanonicalForm>();
         foreach (var f in config.CanonicalForms)
         {
+            if (forms.Any(existing => string.Equals(existing.Name, f.Name, StringComparison.OrdinalIgnoreCase)))
+            {
+                EidetLog.Warn($"[remote] skipping canonical form '{f.Name}': duplicate name");
+                continue;
+            }
             try { forms.Add(new LineCanonicalForm(f.Name, f.EntryPrefix, f.EnvelopePrefix)); }
             catch (ArgumentException ex) { EidetLog.Warn($"[remote] skipping canonical form '{f.Name}': {ex.Message}"); }
         }
@@ -38,6 +43,8 @@ public static class RemoteSetup
                     throw new FormatException("keyId and algorithm are required");
                 if (keys.Any(existing => existing.KeyId == k.KeyId))
                     throw new FormatException("duplicate keyId");
+                if (string.IsNullOrWhiteSpace(k.PublicKey))
+                    throw new FormatException("publicKey is required");
                 keys.Add(new PinnedKey(k.KeyId, k.Algorithm, Convert.FromBase64String(k.PublicKey)));
             }
             catch (FormatException ex) { EidetLog.Warn($"[remote] skipping trusted key '{k.KeyId}': {ex.Message}"); }

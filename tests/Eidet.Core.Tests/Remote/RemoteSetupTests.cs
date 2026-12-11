@@ -50,4 +50,26 @@ public class RemoteSetupTests
         Assert.True(remote!.HasSources);
         Assert.NotSame(SignatureVerifier.None, verifier);
     }
+
+    [Fact]
+    public void Duplicate_form_names_and_missing_public_keys_are_skipped_not_thrown()
+    {
+        var config = new RemoteConfig
+        {
+            CanonicalForms =
+            [
+                new CanonicalFormConfig { Name = "line/1", EntryPrefix = "p/1" },
+                new CanonicalFormConfig { Name = "LINE/1", EntryPrefix = "q/1" },
+            ],
+            TrustedKeys =
+            [
+                new TrustedKeyConfig { KeyId = "null", Algorithm = "ml-dsa-65", PublicKey = null! },
+                new TrustedKeyConfig { KeyId = "blank", Algorithm = "ml-dsa-65", PublicKey = "  " },
+            ],
+        };
+
+        var verifier = RemoteSetup.BuildVerifier(config);
+
+        Assert.NotSame(SignatureVerifier.None, verifier);
+    }
 }
