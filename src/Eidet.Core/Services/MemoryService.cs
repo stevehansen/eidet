@@ -3,6 +3,8 @@ using Eidet.Core.Domain;
 using Eidet.Core.Gates;
 using Eidet.Core.Layers;
 using Eidet.Core.Memory;
+using Eidet.Core.Remote;
+using Eidet.Core.Signatures;
 using Eidet.Core.Storage;
 using Eidet.Core.Text;
 
@@ -60,6 +62,10 @@ public sealed class MemoryService
     // Heavy multiplicative recall de-boost for a quarantined memory — NOT 0.0: it must stay recallable so
     // it can earn the echoes that clear it (hiding it entirely causes cold-start starvation).
     private const double QuarantineDeBoost = 0.1;
+    // Recall de-boost for the pending (short-term, unverified) tier, local or remote. Lighter than quarantine:
+    // a pending memory is unproven, not contradicted — and it must stay findable to earn the echoes that
+    // vouch for it.
+    private const double PendingDeBoost = 0.3;
 
     // Alpha learning (#33 item 6): the EWMA smoothing factor and the clamp band that keeps the learned
     // lexical-vs-vector blend from ever collapsing to a single arm (the compensating control for shipping
@@ -88,6 +94,23 @@ public sealed class MemoryService
     /// would be a construction cycle. When null the slice is empty (NullObject behavior).
     /// </summary>
     public LooseEnds.LooseEndService? LooseEnds { get; set; }
+
+    /// <summary>
+    /// Remote memory stores merged into recall. Null or empty = local-only recall (the default). Settable for
+    /// the same reason as <see cref="LooseEnds"/>: it is optional wiring, not a dependency of the write path.
+    /// While any source is configured, recall bypasses the recall cache — the cache's invalidation tracks
+    /// local writes and cannot see a remote store change.
+    /// </summary>
+    public RemoteRecall? Remote { get; set; }
+
+    /// <summary>Decides whether an echoed <see cref="MemoryEntry.Pending"/> memory graduates. Default: three echoes.</summary>
+    public IVouchPolicy Vouching { get; set; } = new EchoThresholdVouchPolicy(3);
+
+    /// <summary>Verifies entry signatures on read. Default knows no keys: every signature is unverifiable.</summary>
+    public SignatureVerifier Signatures { get; set; } = SignatureVerifier.None;
+
+    /// <summary>How long a pending memory lives unless vouched for.</summary>
+    public int PendingTtlDays { get; set; } = 30;
 
     /// <param name="clock">
     /// Trailing and optional so no existing call site changes. Used ONLY by <see cref="RedactAsync"/>: the
@@ -131,6 +154,8 @@ public sealed class MemoryService
         if (!built.IsBuilt)
             return StoreResult.Rejected(built.RejectionReason!);
         var entry = built.Entry!;
+        if (entry.Pending)
+            entry.ForgetAfter ??= entry.CreatedAt.AddDays(PendingTtlDays);
 
         // A supersession is an explicit, deliberate correction — its whole point is to contradict and
         // replace the incumbent — so it is EXEMPT from both the poison fast-path and the conflict gate.
@@ -268,13 +293,21 @@ public sealed class MemoryService
         return outcome;
     }
 
-    public Task<bool> ApplyFeedbackAsync(string memoryId, bool wasUsed, FizzleReason? reason = null, CancellationToken ct = default) =>
-        FeedbackAsync(memoryId, wasUsed, reason, ct);
+    public Task<bool> ApplyFeedbackAsync(
+        string memoryId, bool wasUsed, FizzleReason? reason = null, CancellationToken ct = default, string? sessionId = null) =>
+        FeedbackAsync(memoryId, wasUsed, reason, ct, sessionId);
 
     // A fizzle optionally carries a reason: content-invalidating reasons (VersionDrift/Incorrect) cut
     // importance and confidence harder, since the memory's substance — not just its recall context — is wrong.
-    public async Task<bool> FeedbackAsync(string memoryId, bool wasUsed, FizzleReason? reason = null, CancellationToken ct = default)
+    /// <param name="sessionId">The echoing session, when known; passed to the <see cref="Vouching"/> policy and
+    /// to a remote store, both of which may count echoes per session.</param>
+    public async Task<bool> FeedbackAsync(
+        string memoryId, bool wasUsed, FizzleReason? reason = null, CancellationToken ct = default, string? sessionId = null)
     {
+        // A remote memory is owned by its store: feedback goes there, and the store decides what it means.
+        if (RemoteRecall.IsRemoteId(memoryId))
+            return Remote is not null && await Remote.SendFeedbackAsync(memoryId, wasUsed, reason, sessionId, ct);
+
         var entry = await _store.GetAsync(memoryId, ct);
         if (entry is null) return false;
 
@@ -335,7 +368,49 @@ public sealed class MemoryService
             catch { /* Non-critical — feedback already recorded; alpha tuning is an enhancement. */ }
         }
 
+        if (written && wasUsed && entry.Pending)
+            await ApplyVouchAsync(entry, sessionId, ct);
+
         return written;
+    }
+
+    /// <summary>
+    /// Asks the <see cref="Vouching"/> policy about a pending memory that was just echoed, and applies its
+    /// verdict. Runs after the echo is written, so a failing policy costs the verdict, never the echo.
+    /// </summary>
+    private async Task ApplyVouchAsync(MemoryEntry entry, string? sessionId, CancellationToken ct)
+    {
+        VouchDecision decision;
+        try
+        {
+            decision = await Vouching.OnEchoAsync(new VouchRequest(entry, sessionId), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            EidetLog.Warn($"[vouch] policy failed for {entry.Id}: {ex.Message}");
+            return;
+        }
+
+        switch (decision.Verdict)
+        {
+            case VouchVerdict.Vouch:
+                entry.Pending = false;
+                entry.ForgetAfter = null;
+                if (decision.Signature is { } signature)
+                    entry.Signature = signature;
+                await RunWriteAsync(
+                    scope: entry.RepoId,
+                    body: async ctx =>
+                    {
+                        await ctx.WriteAsync(entry, ct);
+                        return true;
+                    },
+                    ct);
+                break;
+            case VouchVerdict.Reject:
+                await ForgetAsync(entry.Id, decision.Reason ?? "Rejected by vouch policy", sessionId, ct);
+                break;
+        }
     }
 
     public async Task<bool> UpdateMemoryAsync(
@@ -556,8 +631,18 @@ public sealed class MemoryService
         var effectiveAlpha = await ResolveAlphaAsync(query, scope.PrimaryRepoId, ct);
 
         var cacheKey = RecallCache.ComputeKey(scope.PrimaryRepoId, query, Math.Round(effectiveAlpha, 1));
-        if (_cache.TryGet(cacheKey, scope.RepoIds, out var observed, out var cached))
+        var useCache = Remote is not { HasSources: true };
+        // TryGet runs either way: it also snapshots the scope generations a later Set needs.
+        if (_cache.TryGet(cacheKey, scope.RepoIds, out var observed, out var cached) && useCache)
             return cached;
+
+        // Remote stores are layers: they join only a cross-repo recall, and never a valence-filtered one
+        // (a remote entry carries no stance, so it cannot satisfy a stance filter). Started before the local
+        // arms so the two overlap; RemoteRecall bounds its own wait and never throws.
+        var remoteTask = Remote is { HasSources: true } remote && query.CrossRepo
+                         && query.Valence is null or Valence.Neutral
+            ? remote.SearchAsync(new RemoteQuery(query.Text, query.Limit, query.Type, query.Tags), ct)
+            : Task.FromResult<IReadOnlyList<RemoteHit>>([]);
 
         var repoIds = scope.RepoIds.ToList();
         var lexTask = _store.SearchScoredAsync(SearchArm.Lexical, repoIds, query, ct);
@@ -589,14 +674,14 @@ public sealed class MemoryService
         // The lexical share of each candidate's surfacing mix — stamped onto the budgeted local results
         // so each future echo/fizzle becomes a free relevance label for alpha learning (#33 item 6).
         var lexShares = new Dictionary<string, double>(fused.Count, StringComparer.OrdinalIgnoreCase);
-        foreach (var candidate in fused)
+        MemorySearchResult Rank(MemoryEntry entry, double relevance)
         {
-            var entry = candidate.Entry;
-            var trust = MemoryTrust.Factor(entry);
+            var signature = Signatures.Check(entry);
+            var trust = MemoryTrust.Factor(entry, signature == SignatureStatus.Valid);
             // ROI demotes proven net-negative Procedure/Heuristic memories below the trust floor —
             // it's a performance gate orthogonal to trust's anti-poisoning floor (1.0 otherwise).
             var roi = MemoryRoi.Factor(entry);
-            var score = candidate.Fused * trust * roi;
+            var score = relevance * trust * roi;
             if (!scope.IsLocalRepo(entry.RepoId))
                 score *= LayerScope.NonLocalDeBoost;
             // Quarantine is a heavy DOWNRANK, never a hide: a memory that contradicts a high-trust
@@ -604,16 +689,26 @@ public sealed class MemoryService
             // trusted memories. An echo or a Released reversal removes the verdict entirely.
             if (entry.Quarantine is { Released: false })
                 score *= QuarantineDeBoost;
+            // Pending is the same shape for the same reason: downranked, never hidden.
+            if (entry.Pending)
+                score *= PendingDeBoost;
 
             var result = RecallScoring.ToSearchResult(entry, (float)score);
             result.TrustFactor = (float)trust;
             result.RoiFactor = (float)roi;
+            result.SignatureStatus = signature;
             result.AgeDays = (int)(now - result.CreatedAt).TotalDays;
             if (result.Drift is { Verdict: DriftVerdictKind.Stale or DriftVerdictKind.Contradicted } drift)
                 result.StalenessWarning = $"[drift: {drift.Reason ?? drift.Verdict.ToString().ToLowerInvariant()}]";
             else if (result.AgeDays >= staleAfter)
                 result.StalenessWarning = $"[stale: {result.AgeDays}d ago — verify before acting]";
-            merged.Add(result);
+            return result;
+        }
+
+        foreach (var candidate in fused)
+        {
+            var entry = candidate.Entry;
+            merged.Add(Rank(entry, candidate.Fused));
 
             // Lexical share of the surfacing mix. 0.5 = deliberate no-arm-info prior — used when no
             // arm scored the candidate (an expanded neighbor enters with Lex=Vec=Abs=0), so a later
@@ -623,6 +718,12 @@ public sealed class MemoryService
             var arms = candidate.Lex + candidate.Vec + candidate.Abs;
             lexShares[entry.Id] = arms > 0 ? candidate.Lex / arms : 0.5;
         }
+
+        // A remote store's relevance in [0, 1] stands in for the fused score, which lives on the same scale:
+        // the arms are min-max normalized and blended with weights summing to one. It then passes through
+        // exactly the local trust / de-boost policy, so a remote hit can never outrank on the store's say-so.
+        foreach (var hit in await remoteTask)
+            merged.Add(Rank(hit.Entry, hit.Relevance));
 
         var budgeted = RecallScoring.ApplyTypeBudgets(merged, query.Limit);
 
@@ -636,7 +737,8 @@ public sealed class MemoryService
         }, ct);
 
         // Set drops if any tracked scope's generation moved during the query.
-        _cache.Set(cacheKey, observed, budgeted);
+        if (useCache)
+            _cache.Set(cacheKey, observed, budgeted);
 
         return budgeted;
     }
@@ -875,7 +977,10 @@ public sealed class MemoryService
             ct);
 
         var now = DateTime.UtcNow;
+        // The pending tier never reaches the wake-up: it is unverified, and the wake-up is the one surface an
+        // agent reads without asking. (The L0 counts exclude it in the count index.)
         var scored = candidates
+            .Where(e => !e.Pending)
             .Select(e => new { Entry = e, Score = RecallScoring.ComputeL1Score(e, now) })
             .OrderByDescending(x => x.Score)
             .ToList();

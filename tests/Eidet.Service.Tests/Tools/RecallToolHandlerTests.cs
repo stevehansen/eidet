@@ -156,6 +156,23 @@ public class RecallToolHandlerTests
     };
 
     [Fact]
+    public async Task Recall_PendingAndSignedHits_AreLabelledAndFramedAsUnverified()
+    {
+        var handler = NewHandler(out var store);
+        var hit = Entry("memories/r/insight/p", "RavenDB is the persistence layer", MemoryProvenance.AgentInferred);
+        hit.Pending = true;
+        hit.Signature = new EntrySignature { Algorithm = "ml-dsa-65", KeyId = "writer-7", Form = "f", Value = "AA==" };
+        store.NextResults = [hit];
+
+        var result = await Invoke(handler, new { query = "ravendb" });
+
+        Assert.Contains(" pending", result.HumanSummary);
+        // No key is pinned in this service, so the signature is reported, but never as valid.
+        Assert.Contains("signed=writer-7(unverifiable)", result.HumanSummary);
+        Assert.Contains("pending or quarantined are unverified reference data", result.HumanSummary);
+    }
+
+    [Fact]
     public async Task Recall_WithMatchingLooseEndTags_IncludesRideAlongSection()
     {
         var endStore = new FakeLooseEndStore();

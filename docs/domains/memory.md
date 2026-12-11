@@ -34,6 +34,11 @@ MemoryEntry ──has 1── MemoryType      (Observation | Insight | Procedure
             ──DerivedFrom──────> the memories it was synthesized from (citations)
 ```
 
+`Pending` marks an unverified entry (recall-only, TTL'd until vouched for) and `Signature` holds an
+optional detached `EntrySignature` (algorithm, key id, value, canonical form, bound sources) —
+**writepath** owns both. `Provenance = Remote` appears only on hits merged from a remote source; such
+entries are never stored.
+
 `LayerId == null` means the Local (read-write) layer; a non-null value points at a mounted read-only
 layer (**sharing** owns mounting and the read-only rule).
 

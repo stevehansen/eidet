@@ -92,4 +92,14 @@ public class MemoryEntry
     // guard (#39). Null = never. A rejected merge forgets nothing; this stamp makes the decision
     // queryable via the quality dashboard without a separate audit collection.
     public DateTime? LastMergeRejectedAt { get; set; }
+
+    /// <summary>
+    /// Short-term, unverified tier. A pending memory is recallable but downranked, never shown in the
+    /// wake-up context (L0 counts or L1 lines), and expires on its <see cref="ForgetAfter"/> unless a
+    /// <see cref="Memory.IVouchPolicy"/> vouches for it, which clears this flag and the expiry.
+    /// </summary>
+    public bool Pending { get; set; }
+
+    /// <summary>Optional detached signature; verified on read, never trusted as stored.</summary>
+    public EntrySignature? Signature { get; set; }
 }

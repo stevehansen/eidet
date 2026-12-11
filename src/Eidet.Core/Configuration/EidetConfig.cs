@@ -22,6 +22,55 @@ public class EidetConfig
     public HooksConfig Hooks { get; set; } = new();
     public BackupConfig Backup { get; set; } = new();
     public UpdateConfig Update { get; set; } = new();
+    public RemoteConfig Remote { get; set; } = new();
+}
+
+/// <summary>
+/// Remote memory stores merged into recall, and the keys and canonical forms that decide what their (and
+/// local) entry signatures are worth. Empty by default: recall is local-only until a source is added.
+/// </summary>
+public class RemoteConfig
+{
+    public List<RemoteSourceConfig> Sources { get; set; } = [];
+
+    /// <summary>Per-source budget for one search or feedback call; a slower source costs only its own hits.</summary>
+    public int TimeoutMs { get; set; } = 3000;
+
+    public List<CanonicalFormConfig> CanonicalForms { get; set; } = [];
+
+    /// <summary>The only keys a signature can verify against. Keys are never fetched from a source.</summary>
+    public List<TrustedKeyConfig> TrustedKeys { get; set; } = [];
+}
+
+public class RemoteSourceConfig
+{
+    public string Name { get; set; } = "";
+
+    /// <summary>Base URL; https, or http on a loopback address.</summary>
+    public string Url { get; set; } = "";
+
+    /// <summary>Name of an environment variable holding a bearer token. The token itself never goes in config.</summary>
+    public string? BearerTokenEnv { get; set; }
+}
+
+/// <summary>A <c>LineCanonicalForm</c>: <c>{EntryPrefix}\n{type}\n{tags}\n{sources}\n{content}</c>, optionally
+/// signed as <c>{EnvelopePrefix}\n{sha256 hex}</c>.</summary>
+public class CanonicalFormConfig
+{
+    public string Name { get; set; } = "";
+    public string EntryPrefix { get; set; } = "";
+    public string? EnvelopePrefix { get; set; }
+}
+
+public class TrustedKeyConfig
+{
+    public string KeyId { get; set; } = "";
+
+    /// <summary>e.g. <c>ml-dsa-65</c>.</summary>
+    public string Algorithm { get; set; } = "";
+
+    /// <summary>Base64 DER SubjectPublicKeyInfo.</summary>
+    public string PublicKey { get; set; } = "";
 }
 
 public class UpdateConfig
@@ -92,6 +141,13 @@ public class MemoryConfig
     public bool CrossRepoRecallEnabled { get; set; } = true;
     public int StalenessWarningDays { get; set; } = 7;
     public bool RecallCacheEnabled { get; set; } = true;
+
+    /// <summary>Lifetime of a pending (short-term, unverified) memory that nobody vouches for.</summary>
+    public int PendingTtlDays { get; set; } = 30;
+
+    /// <summary>Echoes after which the built-in policy vouches for a pending memory; 0 = never (leave it to an
+    /// external policy or the expiry).</summary>
+    public int VouchAfterEchoes { get; set; } = 3;
 
     // Retention lifecycle policy (#39) lives with the rest of the memory config.
     public BudgetConfig Budget { get; set; } = new();

@@ -27,6 +27,9 @@ Packs are the human-readable transport that auto-mounts as a layer on import.
   round-trip and defaults are omitted. A new `MemoryEntry` field needs a wire decision.
 - **Mounting is idempotent**, and a legacy `bundle:` layer id is reused rather than forked.
 - **Loose Ends and Memory files are never exported.**
+- **Remote sources are live, read-only, never persisted** (`src/Eidet.Core/Remote/`): hits merge as
+  `remote:<source>:<id>` on the 0.5 import floor; a dead source contributes nothing; feedback on a
+  remote id goes to the source. Only an established entry signed by a *pinned* key earns full trust.
 
 ## Key files / reuse
 

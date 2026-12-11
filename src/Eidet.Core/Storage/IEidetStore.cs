@@ -209,6 +209,11 @@ public interface IEidetStore
         Task.FromResult<IReadOnlyList<MemoryEntry>>([]);
 
     Task<Dictionary<MemoryType, int>> GetCountsByTypeAsync(string repoId, CancellationToken ct = default);
+    /// <summary>
+    /// The repo's ESTABLISHED corpus by importance: valid, latest and not pending. Excluding the pending tier
+    /// here is what keeps an unverified claim out of the wake-up, exports, Canon, and the maintenance passes
+    /// (consolidation, dedup, reflection) that would otherwise launder it into a trusted synthesis.
+    /// </summary>
     Task<List<MemoryEntry>> GetTopScoredAsync(string repoId, MemoryType[] types, int limit, CancellationToken ct = default);
 
     /// <summary>

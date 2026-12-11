@@ -101,6 +101,22 @@ incumbent is a correction's whole purpose.
   signs, and a high-trust incumbent.** Neutral and Cautionary have sign 0 and therefore never
   conflict, which bounds false positives to explicit opposite-stance pairs. Zero-LLM, and it reuses
   the neighbours the write path already fetched. Owned by `src/Eidet.Core/Memory/ConflictGate.cs`.
+- **`Remote` provenance sits on the import floor; a verified signature is the only lift.**
+  `MemoryTrust.Factor(entry, signatureVerified)` raises the provenance floor to 1.0 only for an
+  *established* `Remote` entry whose signature verified against a pinned key. A pending entry never
+  gets the lift, and no other provenance reads the flag. Echoes still lift and commitments still
+  multiply as for any entry.
+- **Signatures are checked against pinned keys only.** `SignatureVerifier` never fetches a key; an
+  unknown key, unknown canonical form or unsupported algorithm is `Unverifiable`, a key whose
+  algorithm differs from the signature's is `Invalid`. Canonical forms are pluggable
+  (`ICanonicalForm`); the built-in `LineCanonicalForm` normalizes tags and sources (trim, lower,
+  distinct, ordinal sort).
+- **A malformed signature is rejected at the write gate**, not stored and left to fail later:
+  algorithm, key id, form and a base64 value are all required.
+- **A pending store gets a TTL; an echo asks the vouch policy.** `StoreAsync` sets `ForgetAfter`
+  (`PendingTtlDays`) unless one is given. Each echo of a pending entry asks `IVouchPolicy`: Keep,
+  Vouch (clear pending and expiry, optionally attach a signature) or Reject (forget with the policy's
+  reason). Fizzles never ask; a throwing policy is Keep. The built-in policy vouches at N echoes.
 - **Adding an `IntegrityCheck` value without a probe fails loudly.** The auditor's dispatch throws
   `NotSupportedException` on an unmapped check, and that exception is deliberately excluded from the
   per-check isolation, so integrity coverage can never silently narrow.
@@ -135,6 +151,8 @@ incumbent is a correction's whole purpose.
 - **`Unknown` provenance is a finding, not a state to tolerate.** The auditor reports every live
   memory with it, and it costs half the trust floor. If a new write path leaves it unset, the corpus
   quietly demotes.
+- **`BuildEditEntry` drops `Pending` and `Signature`.** An operator edit is itself the vouch, and the
+  signature no longer covers the edited content.
 - **`NullPoisonLog` is the default**, so the poison fast-path is a no-op unless the host wires the
   Raven-backed log. Zero overhead by design — but don't assume the fast-path is active in a test.
 - **A citation target beyond the auditor's resolve cap is *unprobed*, not clean.** Same for a check

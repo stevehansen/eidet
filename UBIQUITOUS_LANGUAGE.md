@@ -35,6 +35,7 @@ Every **Memory** has exactly one of the following types. Each type has its own r
 | **Local layer**  | The single read-write **Layer**; all new writes land here                                            | Default layer, working layer           |
 | **Shared layer** | A read-only **Layer** imported from a team or author; contributes to **Recall** but not writes       | Team layer, external layer             |
 | **Base layer**   | A read-only **Layer** shipped by a package or framework author                                       | System layer, vendor layer             |
+| **Remote source** | An external store queried at **Recall** time whose hits merge in as `remote:<source>:<id>` with `Remote` **Provenance**; never copied locally, never in **Context** | Remote layer, sync, mirror             |
 | **Link**         | A typed relation from one **Memory** (or **Repo**) to another, possibly across **Repos**             | Reference, edge, pointer               |
 
 ## Retrieval & context loading
@@ -86,6 +87,9 @@ Every store attempt passes through these gates, in order. Any gate can reject th
 | **Version chain**  | The linked list of superseded **Memories** ending at the latest version                            | History, revision chain                |
 | **Forget**         | A soft-delete that records a reason and closes the **Validity** interval; never hard-deletes       | Delete, purge, remove                  |
 | **TTL expiry**     | A scheduled **Forget** driven by `ForgetAfter` on a **Memory**                                     | Expiration, timeout                    |
+| **Pending**        | A **Memory** stored as unverified: de-boosted in **Recall**, kept out of **Context** and the established corpus, given a **TTL expiry** until **Vouched** for | Short-term, draft, unverified tier     |
+| **Vouch**          | Turning a **Pending** **Memory** into an established one, decided by the **Vouch policy** on an **Echo** | Promote (reserved for **Loose Ends**), approve (reserved for **Canon**), confirm |
+| **Vouch policy**   | The pluggable `IVouchPolicy` asked on each **Echo** of a **Pending** **Memory**: Keep, Vouch or Reject | Promotion hook, verifier               |
 | **Consolidation**  | A scheduled pass that merges related **Observations** into stable **Insights**                     | Compaction, rollup, summarization      |
 | **Lineage**        | The `DerivedFrom` set recording which **Memories** a synthesis was built from. Read across the whole history, retired members included — "these sources were already consolidated" is a fact retiring a **Memory** cannot undo | Sources, parents, provenance (reserved) |
 | **Maintenance**    | The periodic pipeline that runs **TTL expiry**, dedup, **FadeMem** decay, and **Enrichment**       | Housekeeping, cleanup, cron            |
@@ -140,6 +144,9 @@ The human-approved subset of a **Repo**'s **Memories**, structured as domain and
 | **Pack export**    | Producing a **Pack** from one or more **Layers**                                                   | Dump, snapshot                         |
 | **Pack import**    | Consuming a **Pack**; auto-mounts it as a **Shared layer**                                         | Load, install                          |
 | **ScribeGate**     | The external pack-format contract Eidet's **Pack** is compatible with                              | (proper name)                          |
+| **Entry signature** | A detached signature stored with a **Memory**: algorithm, signer key id, value, **Canonical form** and the sources it binds | Seal, hash, checksum                   |
+| **Pinned key**     | A signer public key listed in local config; the only keys an **Entry signature** is ever checked against | Trusted key (fine), fetched key        |
+| **Canonical form** | The named, deterministic byte layout of a **Memory** that a signer signed; pluggable via `ICanonicalForm` | Serialization, encoding                |
 
 ## Actors & surfaces
 
@@ -211,6 +218,8 @@ The human-approved subset of a **Repo**'s **Memories**, structured as domain and
 - **"Promote" vs. "Supersession"** — both link entries, but **Promote** graduates a **Loose End** into a **Memory** (cross-concept) while **Supersession** replaces a **Memory** with a newer version of itself (same concept).
 - **"Canon" vs. the memory store** — every **Memory** is knowledge, but **Canon** is only the curated, **Operator**-approved subset (**Domain**/**Term** pages). Don't call the whole store a knowledge base.
 - **"Approve" vs. "Promote"** — parallel shape, distinct concepts: **Approve** graduates a **Canon draft** into a **Canon page**; **Promote** graduates a **Loose End** into a **Memory**. Keep the verbs separate.
+- **"Vouch" vs. "Promote" vs. "Approve"** — a third graduation, so a third verb: **Vouch** turns a **Pending** **Memory** into an established one (same **Memory**, flag cleared). External stores often call this "promotion"; inside Eidet **Promote** stays reserved for **Loose Ends** and **Approve** for **Canon**.
+- **"Remote source" vs. "Shared layer"** — both contribute read-only hits to **Recall**, but a **Shared layer** is imported and stored locally (a **Pack**), while a **Remote source** is queried live and nothing is stored.
 - **"Domain"** (Canon) vs. "domain" (DDD-speak) — the **Canon** term means a tag-clustered page; lowercase "domain" in design conversation usually means the business domain. Qualify when ambiguous ("Canon Domain").
 - **"Canon draft" vs. "Loose End"** — both are pending items outside `memories/*`, but a **Canon draft** is proposed *knowledge* awaiting review while a **Loose End** is open *work* awaiting action.
 - **"Cue anchor" vs. "Entity" vs. "Tag"** — an **Entity** is the extracted *thing*; a **Cue anchor** is the *role* that **Entity** plays when **Expansion** uses it to reach a neighbouring **Memory**. Same data, different job — say **Cue anchor** only when talking about reachability. A **Tag** is neither: it is operator-facing grouping (and what **Consolidation** clusters on), and it is deliberately *not* an expansion path.

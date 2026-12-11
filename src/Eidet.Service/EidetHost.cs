@@ -7,6 +7,7 @@ using Eidet.Core.Integrity;
 using Eidet.Core.LooseEnds;
 using Eidet.Core.LooseEnds.Promotion;
 using Eidet.Core.Maintenance;
+using Eidet.Core.Remote;
 using Eidet.Core.Services;
 using Eidet.Core.Storage;
 using Eidet.Service.Api;
@@ -128,6 +129,7 @@ public sealed class EidetHost : IDisposable
         var promotion = new MemoryServicePromotionAdapter(memorySvc);
         var looseEndSvc = new LooseEndService(looseEndStore, promotion, TimeProvider.System);
         memorySvc.LooseEnds = looseEndSvc;
+        RemoteSetup.Configure(memorySvc, config, RemoteHttp.Client);
 
         // Canon: drafts in their own collection, minted into memories/* only via the gated adapter. The
         // sources own their reads (store, UL.md); the service reads the store only for citation hydration.

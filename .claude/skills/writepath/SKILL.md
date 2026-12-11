@@ -35,6 +35,9 @@ entity; this domain owns whether a write happens and what trust it earns.
   the echo that clears it; it raises a dashboard finding instead of disappearing.
 - **A contradiction needs all three:** near-duplicate content + opposite *hard* valence signs +
   high-trust incumbent. Supersessions are exempt from the conflict gate and the poison fast-path.
+- **`Remote` sits on the import floor; only an established entry whose signature verifies against a
+  *pinned* key is lifted to 1.0.** Keys are never fetched. A malformed signature is rejected at the
+  write gate. Pending stores get a TTL; each echo asks `IVouchPolicy` (Keep / Vouch / Reject).
 - **Adding an `IntegrityCheck` without a probe throws** — and that throw is exempt from per-check
   isolation, on purpose.
 

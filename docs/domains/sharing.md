@@ -16,6 +16,11 @@ the transport: a markdown bundle with YAML frontmatter that renders in any viewe
 Eidet, and auto-mounts as a layer on import. Plus one adjacent export shape: rendering a repo's
 memories as an `AGENTS.md` instruction file.
 
+A third, live path sits beside them: **remote sources** (`src/Eidet.Core/Remote/`) — external stores
+queried at recall time over `IRemoteMemorySource` (HTTP implementation + protocol in
+[`docs/remote-sources.md`](../remote-sources.md)). Nothing is stored; hits merge into recall as
+`remote:<source>:<id>` with `Provenance = Remote`.
+
 It is *not* the inbound path for a repo's *own* artifacts (**intake**), *not* backup/restore
 (`BackupService` — operational, see `docs/specs/ServiceSpec.md`), and *not* remote sync (designed only).
 
@@ -64,6 +69,22 @@ makes it read-only in practice and permanently provisional in trust (**writepath
   one exists, so pre-rename imports keep syncing to the same layer instead of forking.
 - **Mounting is idempotent** — mounting an already-mounted id returns the existing layer untouched.
 - **Loose Ends and Memory files are never exported.** Packs carry knowledge only.
+- **A remote source is read-only and never persisted.** Its hits live only in the recall result; echo
+  and fizzle on a `remote:` id are forwarded to the source, never written locally. Writes still land
+  only in the Local layer.
+- **Remote content is untrusted-until-proven.** `Remote` provenance sits on the 0.5 import floor and
+  takes the non-local de-boost. Only an *established* (non-pending) remote entry whose signature
+  verifies against a **pinned** key reaches full trust — keys are never fetched from the source
+  (**writepath**).
+- **A remote source can only ever subtract its own hits.** Each source runs under its own timeout;
+  a throw, timeout or malformed response is logged and contributes nothing, so local recall is
+  unaffected by a dead source. Source names are validated (`^[A-Za-z0-9._-]+$`, unique) because they
+  become part of memory ids.
+- **Only query text, limit and filters egress.** Repo paths are never sent; the HTTP source refuses
+  non-https URLs except on loopback and caps responses at 1 MB (STRIDE I-10, T-24).
+- **`Pending` and `Signature` do not cross the markdown pack wire.** A pack carries established
+  knowledge; the JSON export serializes the whole entry, but export reads only the established corpus
+  (`GetTopScoredAsync` excludes pending), so pending entries never leave either way.
 
 ## Key files
 
@@ -77,6 +98,7 @@ makes it read-only in practice and permanently provisional in trust (**writepath
 | `src/Eidet.Core/Services/MarkdownPackFormat.cs` | Serialize/Deserialize + the import provenance clamp |
 | `src/Eidet.Core/Domain/EidetPack.cs` | The pack model |
 | `src/Eidet.Core/Services/ExportService.cs` | Markdown dump + `AGENTS.md` instruction rendering |
+| `src/Eidet.Core/Remote/{IRemoteMemorySource,RemoteRecall,HttpRemoteMemorySource,RemoteSetup}.cs` | Remote source seam, fan-out/merge, the HTTP protocol, config wiring |
 | `src/Eidet.Service/Tools/Handlers/Pack{Export,Import}ToolHandler.cs` | The off-MCP handlers (REST/CLI reachable) |
 | `src/Eidet.Service/Commands/{LayerCommand,ExportCommand}.cs` | The CLI surface |
 
@@ -110,6 +132,11 @@ makes it read-only in practice and permanently provisional in trust (**writepath
 - `tests/Eidet.Core.Tests/Layers/LayerScopeTests.cs` — settles locality checks and the de-boost contract.
 - `tests/Eidet.Core.Tests/Services/ExportAgentsMdTests.cs` — settles the instruction-file shape.
 - `tests/Eidet.Service.Tests/Tools/Pack{Export,Import}ToolHandlerTests.cs` — settle the handler surface.
+- `tests/Eidet.Core.Tests/Remote/RemoteRecallTests.cs` — **the authority on remote sources**: fan-out,
+  failure and timeout isolation, score clamping, filter re-application, feedback routing, name
+  validation, and the HTTP protocol (https rule, bearer env var, response cap).
+- `tests/Eidet.Core.Tests/Remote/RemoteSetupTests.cs` — settles that default config stays local-only and
+  that malformed config entries are skipped.
 
 ## Links
 
@@ -117,7 +144,7 @@ makes it read-only in practice and permanently provisional in trust (**writepath
   (Pack, Pack export/import, ScribeGate), plus the flagged ambiguities *Layer vs Repo*, *Bundle vs Pack*
 - Design rationale: [`docs/specs/CoreSpec.md`](../specs/CoreSpec.md) § layers ·
   [`docs/specs/SyncSpec.md`](../specs/SyncSpec.md) (future remote sync, E2E encryption)
-- Threat model: `STRIDE.md` T-7 (pack poisoning / MemoryGraft)
+- Threat model: `STRIDE.md` T-7 (pack poisoning / MemoryGraft), T-24 + I-10 (remote sources)
 - Related domains: **recall** (consumes `LayerScope` and the de-boost) · **writepath** (the import trust
   floor the clamp defends) · **memory** (`LayerId == null` means local) · **intake** (the other inbound
   path) · **memorytool** (never exported)

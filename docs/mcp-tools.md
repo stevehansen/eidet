@@ -35,6 +35,8 @@ Store a new memory.
 
 **Returns:** `{ "id": "memories/...", "success": true }` or rejection reason.
 
+Optional: `pending: true` stores the memory as unverified (downranked, kept out of `eidet_context`, expires unless vouched for); `signature: { algorithm, key_id, value, form, sources }` attaches a detached entry signature. A half-filled signature is rejected. See [Remote sources](remote-sources.md).
+
 ### eidet_recall
 
 Recall memories by semantic query (hybrid vector + full-text search).
@@ -90,6 +92,8 @@ Report whether a recalled memory was useful.
 
 - `was_used: true` — **Echo**: boosts importance and confidence
 - `was_used: false` — **Fizzle**: reduces importance and confidence
+
+Optional `sessionId` is passed to the vouch policy when a pending memory is echoed. Feedback on a `remote:<source>:<id>` hit is forwarded to that source.
 
 ### eidet_link
 

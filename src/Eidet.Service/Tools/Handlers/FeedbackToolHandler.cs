@@ -31,7 +31,8 @@ public sealed class FeedbackToolHandler : IToolHandler
         // A fizzle reason only carries meaning on a fizzle; ignore it on an echo.
         var reason = used ? null : ParseReason(ToolArgs.GetString(request.Arguments, "reason"));
 
-        var ok = await _svc.ApplyFeedbackAsync(id, used, reason, request.Ct);
+        var sessionId = ToolArgs.GetString(request.Arguments, "sessionId");
+        var ok = await _svc.ApplyFeedbackAsync(id, used, reason, request.Ct, sessionId);
         if (!ok)
             return ToolResult.NotFound($"Memory not found: {id}");
 
@@ -61,6 +62,11 @@ public sealed class FeedbackToolHandler : IToolHandler
             {
                 ["type"] = "string",
                 ["description"] = "optional fizzle reason: wrong_context | incorrect | version_drift | other — version_drift/incorrect demote harder.",
+            },
+            ["sessionId"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "optional id of the echoing session; lets a vouch policy or remote store count echoes per session.",
             },
         },
         ["required"] = new JsonArray { "id", "used" },

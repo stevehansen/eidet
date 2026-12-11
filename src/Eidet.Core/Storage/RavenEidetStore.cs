@@ -548,8 +548,9 @@ public class RavenEidetStore : IEidetStore
             .Take(poolSize)
             .ToListAsync(ct);
 
-        // Filter to IsLatest client-side (not in the search index)
-        return results.Where(e => e.IsLatest).ToList();
+        // Filter to IsLatest client-side (not in the search index). Pending memories go too: every caller of
+        // this pool — the wake-up L1, pack and AGENTS.md export — is a surface an unverified claim must not reach.
+        return results.Where(e => e.IsLatest && !e.Pending).ToList();
     }
 
     public async Task<HashSet<string>> GetConsolidatedSourceIdsAsync(

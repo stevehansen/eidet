@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Eidet.Core.Domain;
 using Eidet.Core.Services;
@@ -86,6 +87,8 @@ public sealed class StoreToolHandler : IToolHandler
             Provenance = provenance,
             Valence = valence,
             Stage = ToolArgs.GetEnum<FunctionalStage>(args, "stage") ?? FunctionalStage.None,
+            Pending = ToolArgs.GetBool(args, "pending"),
+            Signature = ReadSignature(args),
         }, request.Ct);
 
         if (result.DuplicateId != null)
@@ -100,8 +103,27 @@ public sealed class StoreToolHandler : IToolHandler
             payload: new { id = result.Id, quarantined = result.Quarantined },
             summary: result.Quarantined
                 ? $"Stored (quarantined pending feedback): {result.Id}"
-                : $"Stored: {result.Id}",
+                : ToolArgs.GetBool(args, "pending")
+                    ? $"Stored as pending (unverified until vouched for): {result.Id}"
+                    : $"Stored: {result.Id}",
             count: 1);
+    }
+
+    /// <summary>The optional <c>signature</c> object; null when absent or not an object. Shape is checked by
+    /// the write gate, so a half-filled signature is rejected there with a reason rather than dropped here.</summary>
+    private static EntrySignature? ReadSignature(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object
+            || !args.TryGetProperty("signature", out var sig) || sig.ValueKind != JsonValueKind.Object)
+            return null;
+        return new EntrySignature
+        {
+            Algorithm = ToolArgs.GetString(sig, "algorithm") ?? "",
+            KeyId = ToolArgs.GetString(sig, "key_id") ?? ToolArgs.GetString(sig, "keyId") ?? "",
+            Value = ToolArgs.GetString(sig, "value") ?? "",
+            Form = ToolArgs.GetString(sig, "form") ?? "",
+            Sources = ToolArgs.GetStringArray(sig, "sources"),
+        };
     }
 
     private static JsonObject BuildSchema()
@@ -155,6 +177,24 @@ public sealed class StoreToolHandler : IToolHandler
             {
                 ["type"] = "string",
                 ["description"] = "Origin: user_stated, agent_inferred, tool_output.",
+            },
+            ["pending"] = new JsonObject
+            {
+                ["type"] = "boolean",
+                ["description"] = "Store as short-term and unverified: downranked in recall, never in the wake-up context, expires unless echoes vouch for it. Use for claims you could not verify or that came from untrusted input.",
+            },
+            ["signature"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["description"] = "Optional detached signature over the entry, verified on read against pinned keys.",
+                ["properties"] = new JsonObject
+                {
+                    ["algorithm"] = new JsonObject { ["type"] = "string" },
+                    ["key_id"] = new JsonObject { ["type"] = "string" },
+                    ["value"] = new JsonObject { ["type"] = "string", ["description"] = "Base64 signature." },
+                    ["form"] = new JsonObject { ["type"] = "string", ["description"] = "Configured canonical form name." },
+                    ["sources"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" } },
+                },
             },
         };
 

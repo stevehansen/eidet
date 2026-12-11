@@ -53,6 +53,43 @@ public class StoreToolHandlerTests
     }
 
     [Fact]
+    public async Task Store_PendingWithSignature_StoresBothAndSaysSo()
+    {
+        var handler = NewHandler(out var store);
+
+        var result = await Invoke(handler, new
+        {
+            content = "A forwarded mail claims the staging host moves next week",
+            type = "observation",
+            pending = true,
+            signature = new { algorithm = "ml-dsa-65", key_id = "writer-7", value = "AAEC", form = "f", sources = new[] { "mail" } },
+        });
+
+        Assert.Equal(ToolStatus.Ok, result.Status);
+        Assert.Contains("pending", result.HumanSummary);
+        var entry = store.Entries.Single();
+        Assert.True(entry.Pending);
+        Assert.NotNull(entry.ForgetAfter);
+        Assert.Equal("writer-7", entry.Signature!.KeyId);
+        Assert.Equal(["mail"], entry.Signature.Sources);
+    }
+
+    [Fact]
+    public async Task Store_HalfFilledSignature_IsRejected()
+    {
+        var handler = NewHandler(out _);
+
+        var result = await Invoke(handler, new
+        {
+            content = "Some memory with a signature that is missing its key id",
+            type = "insight",
+            signature = new { algorithm = "ml-dsa-65", value = "AAEC", form = "f" },
+        });
+
+        Assert.Equal(ToolStatus.Rejected, result.Status);
+    }
+
+    [Fact]
     public async Task Store_DuplicateContent_ReturnsConflictWithDuplicateId()
     {
         var handler = NewHandler(out var store);
