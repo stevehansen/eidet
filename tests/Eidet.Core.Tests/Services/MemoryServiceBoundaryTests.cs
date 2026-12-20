@@ -384,6 +384,7 @@ internal class InMemoryEidetStore : IEidetStore
 {
     private readonly Dictionary<string, MemoryEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _reflectionCursors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTime> _maintenanceWatermarks = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _gitWatermarks = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
 
@@ -469,6 +470,40 @@ internal class InMemoryEidetStore : IEidetStore
     {
         lock (_lock) _reflectionCursors[repoId] = whenUtc;
         return Task.CompletedTask;
+    }
+
+    public virtual Task PatchAccessAsync(string entryId, DateTime lastAccessedAt, double? lexShare = null, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    public Task<DateTime?> GetLastMaintainedAtAsync(string repoId, CancellationToken ct = default)
+    {
+        lock (_lock)
+            return Task.FromResult(_maintenanceWatermarks.TryGetValue(repoId, out var t) ? t : (DateTime?)null);
+    }
+
+    public Task SetLastMaintainedAtAsync(string repoId, DateTime whenUtc, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            if (!_maintenanceWatermarks.TryGetValue(repoId, out var existing) || whenUtc > existing)
+                _maintenanceWatermarks[repoId] = whenUtc;
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<DateTime?> GetLatestCorpusChangeAtAsync(string repoId, CancellationToken ct = default)
+    {
+        lock (_lock)
+        {
+            DateTime? latest = null;
+            foreach (var e in _entries.Values)
+            {
+                if (!string.Equals(e.RepoId, repoId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (latest is null || e.CreatedAt > latest) latest = e.CreatedAt;
+                if (e.Validity.ValidUntil is { } until && (latest is null || until > latest)) latest = until;
+            }
+            return Task.FromResult(latest);
+        }
     }
 
     // Git-intake watermark — real backing store (default interface impl is null/no-op) so the

@@ -39,8 +39,8 @@ public sealed class ScheduledTaskService : IDisposable
     /// <summary>Polling interval to check for due tasks. Short since Refresh does the heavy lifting.</summary>
     private static readonly TimeSpan PollInterval = TimeSpan.FromMinutes(1);
 
-    /// <summary>Initial delay before first poll to let the service fully start.</summary>
-    private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(30);
+    /// <summary>Initial delay before first poll to let the service and machine settle after boot.</summary>
+    private static readonly TimeSpan StartupDelay = TimeSpan.FromMinutes(3);
 
     public ScheduledTaskService(
         IDocumentStore documentStore,
@@ -137,11 +137,15 @@ public sealed class ScheduledTaskService : IDisposable
             task.IntervalHours = intervalHours;
 
             // A stored NextRunAt carries the phase of whatever schedule wrote it, including the
-            // drifted one this grid replaces — re-anchor a future run so the configured hour takes
-            // effect on restart. An overdue run stays overdue: a night missed while the service was
-            // down should still happen, now, rather than wait for the next anchor.
-            if (type == ScheduledTaskType.Maintenance && task.NextRunAt > now)
-                task.NextRunAt = NextOnGridUtc(_config.ScheduledTime, task.IntervalHours, now);
+            // drifted one this grid replaces — re-anchor future runs immediately, and defer an overdue
+            // run to the next anchor unless catch-up is enabled or the max missed window has elapsed.
+            if (type == ScheduledTaskType.Maintenance)
+            {
+                task.NextRunAt = ResolveMaintenanceNextRunOnStartup(
+                    task.NextRunAt, task.LastCompletedAt, task.CreatedAt,
+                    _config.ScheduledTime, task.IntervalHours,
+                    _config.CatchUpOnStartup, _config.MaxMissedHoursBeforeCatchUp, now);
+            }
 
             // If it was running when the service died, reset to pending
             if (task.Status == ScheduledTaskStatus.Running)
@@ -186,6 +190,34 @@ public sealed class ScheduledTaskService : IDisposable
         ScheduledTaskType.Maintenance => NextOnGridUtc(_config.ScheduledTime, task.IntervalHours, nowUtc),
         _ => nowUtc + TimeSpan.FromHours(task.IntervalHours),
     };
+
+    /// <summary>
+    /// Decides what <see cref="ScheduledTask.NextRunAt"/> a persisted maintenance task gets on startup.
+    /// Future runs re-anchor to the grid; overdue runs stay overdue only when immediate catch-up is
+    /// enabled or the task has gone at least <paramref name="maxMissedHoursBeforeCatchUp"/> hours
+    /// without completing (0 disables forced catch-up).
+    /// </summary>
+    internal static DateTime ResolveMaintenanceNextRunOnStartup(
+        DateTime nextRunAt, DateTime? lastCompletedAt, DateTime createdAt,
+        TimeOnly anchor, int intervalHours,
+        bool catchUpOnStartup, int maxMissedHoursBeforeCatchUp,
+        DateTime nowUtc)
+    {
+        if (nextRunAt > nowUtc)
+            return NextOnGridUtc(anchor, intervalHours, nowUtc);
+
+        if (catchUpOnStartup)
+            return nextRunAt;
+
+        if (maxMissedHoursBeforeCatchUp > 0)
+        {
+            var baseline = lastCompletedAt ?? createdAt;
+            if (nowUtc - baseline >= TimeSpan.FromHours(maxMissedHoursBeforeCatchUp))
+                return nextRunAt;
+        }
+
+        return NextOnGridUtc(anchor, intervalHours, nowUtc);
+    }
 
     /// <summary>
     /// The next slot on the fixed grid of <paramref name="intervalHours"/> steps anchored at
@@ -294,24 +326,30 @@ public sealed class ScheduledTaskService : IDisposable
             {
                 // Get all repos and run the task for each
                 var repoIds = await _eidetStore.GetDistinctRepoIdsAsync(ct);
+                var interRepoDelay = TimeSpan.FromMilliseconds(Math.Clamp(_config.InterRepoDelayMs, 0, 10_000));
 
-                foreach (var repoId in repoIds)
+                for (var i = 0; i < repoIds.Count; i++)
                 {
                     if (ct.IsCancellationRequested) break;
+                    var repoId = repoIds[i];
 
                     switch (task.TaskType)
                     {
                         case ScheduledTaskType.Maintenance:
-                            var report = await _maintenance.RunAsync(repoId);
+                            var report = await _maintenance.RunAsync(
+                                new MaintenanceRequest { RepoId = repoId, Incremental = true }, ct);
                             EidetLog.Info($"[maintenance] {repoId}: {report}");
                             foreach (var failure in report.Failures)
                                 EidetLog.Warn($"[maintenance] {repoId}: stage {failure.Name} failed: {failure.Error}");
                             break;
 
                         case ScheduledTaskType.Consolidation:
-                            await _consolidation.ConsolidateAsync(repoId);
+                            await _consolidation.ConsolidateAsync(repoId, ct: ct);
                             break;
                     }
+
+                    if (interRepoDelay > TimeSpan.Zero && i + 1 < repoIds.Count && !ct.IsCancellationRequested)
+                        await Task.Delay(interRepoDelay, ct);
                 }
             }
 

@@ -601,7 +601,7 @@ public sealed class MemoryService
     {
         var query = ToMemoryQuery(opts);
         var scope = await ResolveScopeAsync(repoId, opts.CrossRepo, ct);
-        return await RecallInternalAsync(scope, query, ct);
+        return await RecallInternalAsync(scope, query, opts.SideEffects, ct);
     }
 
     private async Task<LayerScope> ResolveScopeAsync(string repoId, bool crossRepo, CancellationToken ct)
@@ -613,17 +613,20 @@ public sealed class MemoryService
     }
 
     private async Task<List<MemorySearchResult>> RecallInternalAsync(
-        LayerScope scope, MemoryQuery query, CancellationToken ct)
+        LayerScope scope, MemoryQuery query, bool sideEffects, CancellationToken ct)
     {
-        _activity.Track(scope.PrimaryRepoId);
-
-        var preHook = await _hooks.RunPreHooksAsync(HookEvent.PreRecall, new HookContext
+        if (sideEffects)
         {
-            Event = "pre-recall",
-            Repo = scope.PrimaryRepoId,
-            Data = new { query = query.Text, limit = query.Limit, type = query.Type?.ToString().ToLowerInvariant(), tags = query.Tags },
-        }, ct);
-        if (!preHook.Allowed) return [];
+            _activity.Track(scope.PrimaryRepoId);
+
+            var preHook = await _hooks.RunPreHooksAsync(HookEvent.PreRecall, new HookContext
+            {
+                Event = "pre-recall",
+                Repo = scope.PrimaryRepoId,
+                Data = new { query = query.Text, limit = query.Limit, type = query.Type?.ToString().ToLowerInvariant(), tags = query.Tags },
+            }, ct);
+            if (!preHook.Allowed) return [];
+        }
 
         // The learned alpha is part of the cache key, so it must be resolved BEFORE TryGet — a learned
         // shift then invalidates cleanly via the bucket. One tiny Raven-cached doc load (the RepoUsage
@@ -631,15 +634,15 @@ public sealed class MemoryService
         var effectiveAlpha = await ResolveAlphaAsync(query, scope.PrimaryRepoId, ct);
 
         var cacheKey = RecallCache.ComputeKey(scope.PrimaryRepoId, query, Math.Round(effectiveAlpha, 1));
-        var useCache = Remote is not { HasSources: true };
-        // TryGet runs either way: it also snapshots the scope generations a later Set needs.
-        if (_cache.TryGet(cacheKey, scope.RepoIds, out var observed, out var cached) && useCache)
+        var useCache = sideEffects && Remote is not { HasSources: true };
+        ScopeGenerations observed = default;
+        if (useCache && _cache.TryGet(cacheKey, scope.RepoIds, out observed, out var cached))
             return cached;
 
         // Remote stores are layers: they join only a cross-repo recall, and never a valence-filtered one
         // (a remote entry carries no stance, so it cannot satisfy a stance filter). Started before the local
         // arms so the two overlap; RemoteRecall bounds its own wait and never throws.
-        var remoteTask = Remote is { HasSources: true } remote && query.CrossRepo
+        var remoteTask = sideEffects && Remote is { HasSources: true } remote && query.CrossRepo
                          && query.Valence is null or Valence.Neutral
             ? remote.SearchAsync(new RemoteQuery(query.Text, query.Limit, query.Type, query.Tags), ct)
             : Task.FromResult<IReadOnlyList<RemoteHit>>([]);
@@ -727,14 +730,17 @@ public sealed class MemoryService
 
         var budgeted = RecallScoring.ApplyTypeBudgets(merged, query.Limit);
 
-        _ = BumpAccessCountsAsync(budgeted, scope.PrimaryRepoId, lexShares, ct);
-
-        _ = _hooks.RunPostHooksAsync(HookEvent.PostRecall, new HookContext
+        if (sideEffects)
         {
-            Event = "post-recall",
-            Repo = scope.PrimaryRepoId,
-            Data = new { query = query.Text, resultCount = budgeted.Count },
-        }, ct);
+            _ = BumpAccessCountsAsync(budgeted, scope.PrimaryRepoId, lexShares, ct);
+
+            _ = _hooks.RunPostHooksAsync(HookEvent.PostRecall, new HookContext
+            {
+                Event = "post-recall",
+                Repo = scope.PrimaryRepoId,
+                Data = new { query = query.Text, resultCount = budgeted.Count },
+            }, ct);
+        }
 
         // Set drops if any tracked scope's generation moved during the query.
         if (useCache)

@@ -291,6 +291,41 @@ public class IntegrityAuditorTests
         var report = await AuditorFor(store).VerifyAsync("audit-repo");
         Assert.DoesNotContain(report.Findings, f => f.Check == IntegrityCheck.EntityNeighbor);
     }
+
+    [Fact]
+    public async Task VerifyAsync_DoesNotPatchAccess_TrackActivity_OrFireRecallHooks()
+    {
+        var store = new CountingAccessStore();
+        var live = Mem("live memory about jwt token refresh rotation");
+        var stale = Mem("forgotten memory about jwt token refresh rotation", forgotten: true);
+        await store.StoreAsync(live);
+        await store.StoreAsync(stale);
+
+        var hooks = new RecordingHookRunner();
+        var memory = new MemoryService(store, hooks: hooks);
+        var auditor = new IntegrityAuditor(memory, store);
+
+        Assert.False(memory.IsRepoActive(Repo));
+
+        var report = await auditor.VerifyAsync("audit-repo");
+        await hooks.Drain();
+
+        Assert.True(report.Clean, string.Join("; ", report.Findings));
+        Assert.Equal(0, store.PatchAccessCalls);
+        Assert.False(memory.IsRepoActive(Repo));
+        Assert.Empty(hooks.Fired);
+    }
+
+    private sealed class CountingAccessStore : InMemoryEidetStore
+    {
+        public int PatchAccessCalls { get; private set; }
+
+        public override Task PatchAccessAsync(string entryId, DateTime lastAccessedAt, double? lexShare = null, CancellationToken ct = default)
+        {
+            PatchAccessCalls++;
+            return Task.CompletedTask;
+        }
+    }
 }
 
 /// <summary>Folds a forget leak into the quality dashboard as a Critical issue (zero new UI plumbing).</summary>

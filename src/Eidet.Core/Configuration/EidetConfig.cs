@@ -194,6 +194,26 @@ public class MaintenanceConfig
     /// <see cref="AtLocalTime"/> as a time, falling back to 03:00 rather than throwing.
     /// </summary>
     public TimeOnly ScheduledTime => LocalTimeSetting.Parse(AtLocalTime, new TimeOnly(3, 0));
+
+    /// <summary>
+    /// Whether an overdue nightly maintenance run missed while the machine was off runs immediately on
+    /// startup. False by default: wait for the next anchor unless overdue exceeds
+    /// <see cref="MaxMissedHoursBeforeCatchUp"/>.
+    /// </summary>
+    public bool CatchUpOnStartup { get; set; } = false;
+
+    /// <summary>
+    /// Forces overdue maintenance catch-up on startup once the last completion (or task creation) is at
+    /// least this many hours old, so machines always off at the anchor still run maintenance periodically.
+    /// 0 disables forced catch-up.
+    /// </summary>
+    public int MaxMissedHoursBeforeCatchUp { get; set; } = 72;
+
+    /// <summary>
+    /// Pause between consecutive repos during scheduled maintenance/consolidation passes so RavenDB and
+    /// disk I/O stay responsive. Clamped to [0, 10000].
+    /// </summary>
+    public int InterRepoDelayMs { get; set; } = 250;
 }
 
 /// <summary>
