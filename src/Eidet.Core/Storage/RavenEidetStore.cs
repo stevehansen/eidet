@@ -202,6 +202,60 @@ public class RavenEidetStore : IEidetStore
         await _store.Operations.SendAsync(patchOp, token: ct);
     }
 
+    public async Task<DateTime?> GetLastMaintainedAtAsync(string repoId, CancellationToken ct = default)
+    {
+        using var session = _store.OpenAsyncSession();
+        var usage = await session.LoadAsync<RepoUsage>(RepoUsage.MakeId(repoId), ct);
+        return usage?.LastMaintainedAt;
+    }
+
+    public async Task SetLastMaintainedAtAsync(string repoId, DateTime whenUtc, CancellationToken ct = default)
+    {
+        // Patch ONLY LastMaintainedAt on the usage anchor (same discipline as SetLastReflectedAtAsync).
+        var normalized = RepoIdNormalizer.Normalize(repoId);
+        var docId = RepoUsage.MakeId(repoId);
+        var patchOp = new Raven.Client.Documents.Operations.PatchOperation(
+            docId,
+            changeVector: null,
+            patch: new Raven.Client.Documents.Operations.PatchRequest
+            {
+                Script = "if (this.LastMaintainedAt == null || args.When > this.LastMaintainedAt) this.LastMaintainedAt = args.When;",
+                Values = { { "When", whenUtc } },
+            },
+            patchIfMissing: new Raven.Client.Documents.Operations.PatchRequest
+            {
+                Script = "this.Id = args.Id; this.RepoId = args.RepoId; this.CreatedAt = args.Now; this.LastMaintainedAt = args.When;",
+                Values = { { "Id", docId }, { "RepoId", normalized }, { "Now", DateTime.UtcNow }, { "When", whenUtc } },
+            });
+        await _store.Operations.SendAsync(patchOp, token: ct);
+    }
+
+    public async Task<DateTime?> GetLatestCorpusChangeAtAsync(string repoId, CancellationToken ct = default)
+    {
+        using var session = _store.OpenAsyncSession();
+        var newestCreated = await session.Advanced
+            .AsyncDocumentQuery<MemoryEntry, Memories_Search>()
+            .WhereEquals("RepoId", repoId)
+            .OrderByDescending("CreatedAt")
+            .Take(1)
+            .FirstOrDefaultAsync(ct);
+
+        var newestInvalidated = await session.Advanced
+            .AsyncDocumentQuery<MemoryEntry, Memories_Search>()
+            .WhereEquals("RepoId", repoId)
+            .AndAlso()
+            .WhereNotEquals("ValidUntil", (DateTime?)null)
+            .OrderByDescending("ValidUntil")
+            .Take(1)
+            .FirstOrDefaultAsync(ct);
+
+        var createdAt = newestCreated?.CreatedAt;
+        var validUntil = newestInvalidated?.Validity.ValidUntil;
+        if (createdAt is null) return validUntil;
+        if (validUntil is null) return createdAt;
+        return validUntil > createdAt ? validUntil : createdAt;
+    }
+
     public async Task<string?> GetGitIntakeWatermarkAsync(string repoId, CancellationToken ct = default)
     {
         using var session = _store.OpenAsyncSession();

@@ -95,6 +95,21 @@ public class CoalescingMaintenanceRunnerTests
         Assert.Equal(2, inner.Starts);
     }
 
+    [Fact]
+    public async Task PlainIncrementalRequest_CoalescesWithRepoRun()
+    {
+        var inner = new BlockingRunner();
+        var runner = new CoalescingMaintenanceRunner(inner);
+
+        var scheduled = runner.RunAsync(new MaintenanceRequest { RepoId = "P--Repo", Incremental = true });
+        var manual = runner.RunAsync("P:\\Repo");
+
+        Assert.Same(scheduled, manual);
+        inner.Release();
+        await Task.WhenAll(scheduled, manual);
+        Assert.Equal(1, inner.Starts);
+    }
+
     /// <summary>Starts a run that stays in flight until <see cref="Release"/> is called.</summary>
     private sealed class BlockingRunner : IMaintenanceRunner
     {
