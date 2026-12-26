@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Eidet.Core.Domain;
 using Eidet.Core.Gates;
@@ -78,6 +79,12 @@ public sealed class MemoryService
     // dangling — without this, every citation across a >limit corpus would render as Missing.
     private const int CitationResolveCap = 200;
 
+    // Minimum gap between access-tracking patches for the same memory. Any document patch in RavenDB
+    // re-runs every index on MemoryEntries (including two ONNX vector embeddings in Memories/Search),
+    // so patching on every recall across dozens of concurrent MCP sessions causes a continuous re-index
+    // storm. First recall (or any entry missing LastLexShare) always patches immediately.
+    internal static readonly TimeSpan AccessPatchCooldown = TimeSpan.FromMinutes(30);
+
     private readonly IEidetStore _store;
     private readonly IHookRunner _hooks;
     private readonly IPoisonLog _poison;
@@ -85,6 +92,7 @@ public sealed class MemoryService
     private readonly TimeProvider _clock;
     private readonly RecallCache _cache = new();
     private readonly RepoActivityTracker _activity = new();
+    private readonly ConcurrentDictionary<string, DateTime> _lastAccessPatchUtc = new(StringComparer.OrdinalIgnoreCase);
 
     public int StalenessWarningDays { get; set; } = 7;
 
@@ -677,6 +685,7 @@ public sealed class MemoryService
         // The lexical share of each candidate's surfacing mix — stamped onto the budgeted local results
         // so each future echo/fizzle becomes a free relevance label for alpha learning (#33 item 6).
         var lexShares = new Dictionary<string, double>(fused.Count, StringComparer.OrdinalIgnoreCase);
+        var patchDueIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         MemorySearchResult Rank(MemoryEntry entry, double relevance)
         {
             var signature = Signatures.Check(entry);
@@ -720,6 +729,8 @@ public sealed class MemoryService
             // carried by it is evidence AGAINST this repo being lexical, never for it.
             var arms = candidate.Lex + candidate.Vec + candidate.Abs;
             lexShares[entry.Id] = arms > 0 ? candidate.Lex / arms : 0.5;
+            if (ShouldPatchAccess(entry, now))
+                patchDueIds.Add(entry.Id);
         }
 
         // A remote store's relevance in [0, 1] stands in for the fused score, which lives on the same scale:
@@ -732,7 +743,7 @@ public sealed class MemoryService
 
         if (sideEffects)
         {
-            _ = BumpAccessCountsAsync(budgeted, scope.PrimaryRepoId, lexShares, ct);
+            _ = BumpAccessCountsAsync(budgeted, scope.PrimaryRepoId, lexShares, patchDueIds, now, ct);
 
             _ = _hooks.RunPostHooksAsync(HookEvent.PostRecall, new HookContext
             {
@@ -1093,8 +1104,22 @@ public sealed class MemoryService
         return sb.ToString();
     }
 
+    private bool ShouldPatchAccess(MemoryEntry entry, DateTime nowUtc)
+    {
+        if (entry.LastLexShare is null || entry.LastAccessedAt is null)
+            return !_lastAccessPatchUtc.TryGetValue(entry.Id, out var memRecent)
+                   || nowUtc - memRecent >= AccessPatchCooldown;
+
+        if (nowUtc - entry.LastAccessedAt.Value < AccessPatchCooldown)
+            return false;
+
+        return !_lastAccessPatchUtc.TryGetValue(entry.Id, out var recent)
+               || nowUtc - recent >= AccessPatchCooldown;
+    }
+
     private async Task BumpAccessCountsAsync(
-        List<MemorySearchResult> results, string repoId, IReadOnlyDictionary<string, double> lexShares, CancellationToken ct)
+        List<MemorySearchResult> results, string repoId, IReadOnlyDictionary<string, double> lexShares,
+        IReadOnlySet<string> patchDueIds, DateTime nowUtc, CancellationToken ct)
     {
         // Access tracking is a justified exemption from cache invalidation: AccessCount /
         // LastAccessedAt are not in the recall cache key. LastAccessedAt does feed dual-clock
@@ -1103,15 +1128,22 @@ public sealed class MemoryService
         // We also stamp LastLexShare here (the surfacing mix that produced this hit) so a later
         // echo/fizzle on this memory can attribute a free relevance label to alpha learning (#33 item 6).
         // The dedicated patch-only ctx prevents this path from accidentally writing other fields.
+        var toPatch = new List<string>();
+        foreach (var result in results)
+        {
+            if (!string.Equals(result.RepoId, repoId, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!patchDueIds.Contains(result.Id))
+                continue;
+            _lastAccessPatchUtc[result.Id] = nowUtc;
+            toPatch.Add(result.Id);
+        }
+
         var ctx = new AccessTrackingCtx(_store);
         try
         {
-            foreach (var result in results)
-            {
-                if (!string.Equals(result.RepoId, repoId, StringComparison.OrdinalIgnoreCase))
-                    continue;
-                await ctx.BumpAsync(result.Id, lexShares.TryGetValue(result.Id, out var s) ? s : null, ct);
-            }
+            foreach (var id in toPatch)
+                await ctx.BumpAsync(id, lexShares.TryGetValue(id, out var s) ? s : null, ct);
         }
         catch { /* Non-critical — don't fail recall for access tracking */ }
     }
