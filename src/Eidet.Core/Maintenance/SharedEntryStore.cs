@@ -173,6 +173,15 @@ internal sealed class SharedEntryStore(IEidetStore inner) : IEidetStore
     public Task SetLastReflectedAtAsync(string repoId, DateTime whenUtc, CancellationToken ct = default) =>
         inner.SetLastReflectedAtAsync(repoId, whenUtc, ct);
 
+    public Task<DateTime?> GetLastMaintainedAtAsync(string repoId, CancellationToken ct = default) =>
+        inner.GetLastMaintainedAtAsync(repoId, ct);
+
+    public Task SetLastMaintainedAtAsync(string repoId, DateTime whenUtc, CancellationToken ct = default) =>
+        inner.SetLastMaintainedAtAsync(repoId, whenUtc, ct);
+
+    public Task<DateTime?> GetLatestCorpusChangeAtAsync(string repoId, CancellationToken ct = default) =>
+        inner.GetLatestCorpusChangeAtAsync(repoId, ct);
+
     public Task<string?> GetGitIntakeWatermarkAsync(string repoId, CancellationToken ct = default) =>
         inner.GetGitIntakeWatermarkAsync(repoId, ct);
 

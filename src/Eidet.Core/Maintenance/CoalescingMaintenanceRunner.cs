@@ -37,7 +37,21 @@ public sealed class CoalescingMaintenanceRunner : IMaintenanceRunner
         _inner = inner;
     }
 
-    public Task<MaintenanceReport> RunAsync(string repoPathOrId, CancellationToken ct = default)
+    public Task<MaintenanceReport> RunAsync(string repoPathOrId, CancellationToken ct = default) =>
+        RunCoalesced(repoPathOrId, () => _inner.RunAsync(RepoIdNormalizer.Normalize(repoPathOrId), ct));
+
+    public Task<MaintenanceReport> RunAsync(MaintenanceRequest request, CancellationToken ct = default)
+    {
+        var isPlainIncremental = request.Incremental
+            && request.OnlyStages is null
+            && request.SkipStages is null
+            && request.IsRepoActive is null;
+        return isPlainIncremental
+            ? RunCoalesced(request.RepoId, () => _inner.RunAsync(request, ct))
+            : _inner.RunAsync(request, ct);
+    }
+
+    private Task<MaintenanceReport> RunCoalesced(string repoPathOrId, Func<Task<MaintenanceReport>> start)
     {
         var repoId = RepoIdNormalizer.Normalize(repoPathOrId);
 
@@ -48,12 +62,9 @@ public sealed class CoalescingMaintenanceRunner : IMaintenanceRunner
 
             // Started under the lock so a second caller cannot slip into the gap between starting
             // the run and publishing it. Safe to call inner here: it only starts the pipeline.
-            var run = _inner.RunAsync(repoId, ct);
+            var run = start();
             _latest[repoId] = run;
             return run;
         }
     }
-
-    public Task<MaintenanceReport> RunAsync(MaintenanceRequest request, CancellationToken ct = default) =>
-        _inner.RunAsync(request, ct);
 }

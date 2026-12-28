@@ -48,6 +48,13 @@ public sealed record RecallOptions(string Query)
 
     /// <summary>Pins the lexical-vs-vector blend weight, bypassing the per-repo learned alpha. Null = use learned/default.</summary>
     public double? AlphaOverride { get; init; }
+
+    /// <summary>
+    /// When false, runs the recall ranking pipeline without perturbing live state: skips access-count
+    /// patches, repo activity tracking, pre/post recall hooks, recall cache reads/writes, and remote
+    /// source fan-out. Used by the integrity auditor's read-path leak probes.
+    /// </summary>
+    public bool SideEffects { get; init; } = true;
 }
 
 /// <summary>20% surface for <see cref="MemoryService.EditAsync(string, EditOptions, CancellationToken)"/>.</summary>

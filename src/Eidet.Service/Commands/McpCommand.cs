@@ -34,7 +34,11 @@ public sealed class McpCommand : AsyncCommand<McpCommand.Settings>
             var config = ConfigManager.Load();
 
             var store = DocumentStoreFactory.CreateFromConfig(config);
-            DatabaseProvisioner.DeployIndexes(store);
+            // When `eidet serve` is running on this host, it owns static index deployment — skipping
+            // redundant IndexCreation.CreateIndexes across dozens of concurrent `eidet mcp` spawns
+            // avoids hammering RavenDB's admin index endpoint every time an agent session starts.
+            if (!ServiceLock.IsServiceRunning(out _))
+                DatabaseProvisioner.DeployIndexes(store);
             var eidetStore = new RavenEidetStore(store, config);
             using var enrichment = EnrichmentService.CreateFromConfig(config.Enrichment);
             var hookRunner = new HookRunner(config.Hooks);

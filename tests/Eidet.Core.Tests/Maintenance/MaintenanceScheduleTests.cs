@@ -131,5 +131,86 @@ public class MaintenanceScheduleTests
         Assert.Equal(24, config.IntervalHours);
         Assert.Equal(6, config.ConsolidationIntervalHours);
         Assert.Equal(ThreeAm, config.ScheduledTime);
+        Assert.False(config.CatchUpOnStartup);
+        Assert.Equal(72, config.MaxMissedHoursBeforeCatchUp);
+        Assert.Equal(250, config.InterRepoDelayMs);
+    }
+
+    [Fact]
+    public void Startup_reanchors_future_run_to_grid()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var storedFuture = now.AddHours(5);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            storedFuture, lastCompletedAt: now.AddHours(-19), createdAt: now.AddDays(-10),
+            ThreeAm, 24, catchUpOnStartup: false, maxMissedHoursBeforeCatchUp: 72, now);
+
+        Assert.Equal(ScheduledTaskService.NextOnGridUtc(ThreeAm, 24, now), resolved);
+    }
+
+    [Fact]
+    public void Startup_defers_overdue_run_within_grace_window()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var overdue = now.AddHours(-7);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            overdue, lastCompletedAt: now.AddHours(-31), createdAt: now.AddDays(-10),
+            ThreeAm, 24, catchUpOnStartup: false, maxMissedHoursBeforeCatchUp: 72, now);
+
+        Assert.Equal(ScheduledTaskService.NextOnGridUtc(ThreeAm, 24, now), resolved);
+    }
+
+    [Fact]
+    public void Startup_keeps_overdue_run_when_catch_up_enabled()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var overdue = now.AddHours(-7);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            overdue, lastCompletedAt: now.AddHours(-31), createdAt: now.AddDays(-10),
+            ThreeAm, 24, catchUpOnStartup: true, maxMissedHoursBeforeCatchUp: 72, now);
+
+        Assert.Equal(overdue, resolved);
+    }
+
+    [Fact]
+    public void Startup_forces_catch_up_after_max_missed_hours()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var overdue = now.AddHours(-7);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            overdue, lastCompletedAt: now.AddHours(-72), createdAt: now.AddDays(-10),
+            ThreeAm, 24, catchUpOnStartup: false, maxMissedHoursBeforeCatchUp: 72, now);
+
+        Assert.Equal(overdue, resolved);
+    }
+
+    [Fact]
+    public void Startup_uses_created_at_when_never_completed()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var overdue = now.AddHours(-7);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            overdue, lastCompletedAt: null, createdAt: now.AddHours(-80),
+            ThreeAm, 24, catchUpOnStartup: false, maxMissedHoursBeforeCatchUp: 72, now);
+
+        Assert.Equal(overdue, resolved);
+    }
+
+    [Fact]
+    public void Startup_never_forces_catch_up_when_max_missed_hours_is_zero()
+    {
+        var now = new DateTime(2026, 1, 15, 10, 0, 0, DateTimeKind.Utc);
+        var overdue = now.AddHours(-7);
+
+        var resolved = ScheduledTaskService.ResolveMaintenanceNextRunOnStartup(
+            overdue, lastCompletedAt: now.AddDays(-30), createdAt: now.AddDays(-60),
+            ThreeAm, 24, catchUpOnStartup: false, maxMissedHoursBeforeCatchUp: 0, now);
+
+        Assert.Equal(ScheduledTaskService.NextOnGridUtc(ThreeAm, 24, now), resolved);
     }
 }

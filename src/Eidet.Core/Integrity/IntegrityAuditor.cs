@@ -123,6 +123,7 @@ public sealed class IntegrityAuditor : IIntegrityAuditor
                 ExpandGraph = expandGraph,
                 ExpandEntities = expandEntities,
                 Limit = ProbeLimit,
+                SideEffects = false,
             }, ct);
             if (results.Any(r => r.Id == memory.Id))
                 found.Add(new IntegrityFinding(memory.Id, check, repoId,

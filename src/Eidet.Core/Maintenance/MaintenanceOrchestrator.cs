@@ -62,6 +62,25 @@ public sealed class MaintenanceOrchestrator : IMaintenanceRunner
         _reflection.Reconfigure(reflection);
     }
 
+    private static readonly HashSet<string> CorpusMutatingStages = new(StringComparer.Ordinal)
+    {
+        nameof(MaintenanceStep.TtlExpiry),
+        nameof(MaintenanceStep.ObservationRetention),
+        nameof(MaintenanceStep.CorpusRepair),
+        nameof(MaintenanceStep.DedupSweep),
+        nameof(MaintenanceStep.Deprecate),
+        nameof(MaintenanceStep.BudgetEviction),
+        nameof(MaintenanceStep.OrphanCleanup),
+        nameof(MaintenanceStep.Consolidation),
+        nameof(MaintenanceStep.Reflection),
+    };
+
+    private static readonly HashSet<string> IncrementalSkippableStages = new(StringComparer.Ordinal)
+    {
+        nameof(MaintenanceStep.DedupSweep),
+        nameof(MaintenanceStep.ForgetIntegrity),
+    };
+
     public static IReadOnlyList<IMaintenanceStage> DefaultStages() =>
     [
         new TtlExpiryStage(),
@@ -99,6 +118,7 @@ public sealed class MaintenanceOrchestrator : IMaintenanceRunner
             // Normalize here too (idempotent): the string overload already does, but a direct
             // MaintenanceRequest caller might pass a raw path — un-normalized it misses the corpus.
             var repoId = RepoIdNormalizer.Normalize(request.RepoId);
+            var passStartedAt = DateTime.UtcNow;
             // One object per memory for the whole pass. Stages read overlapping pages and write whole
             // documents, so without this a late stage's write reverts an early stage's field edit —
             // see SharedEntryStore for the failure this removes.
@@ -136,6 +156,20 @@ public sealed class MaintenanceOrchestrator : IMaintenanceRunner
             var skipNames = request.SkipStages is { Count: > 0 } skip
                 ? skip.Select(s => s.ToString()).ToHashSet(StringComparer.Ordinal) : null;
 
+            var corpusUnchanged = false;
+            if (request.Incremental && _store is not null && onlyNames is null)
+            {
+                var lastMaintainedAt = await _store.GetLastMaintainedAtAsync(repoId, ct);
+                if (lastMaintainedAt is { } watermark)
+                {
+                    var latestChange = await _store.GetLatestCorpusChangeAtAsync(repoId, ct);
+                    corpusUnchanged = latestChange is null || latestChange <= watermark;
+                }
+            }
+
+            var mutatedThisPass = false;
+            var skippedVectorStage = false;
+
             foreach (var stage in _stages)
             {
                 if (ct.IsCancellationRequested) break;
@@ -143,10 +177,19 @@ public sealed class MaintenanceOrchestrator : IMaintenanceRunner
                 if (onlyNames is not null && !onlyNames.Contains(stage.Name)) continue;
                 if (skipNames is not null && skipNames.Contains(stage.Name)) continue;
 
+                if (request.Incremental && corpusUnchanged && !mutatedThisPass && onlyNames is null
+                    && IncrementalSkippableStages.Contains(stage.Name))
+                {
+                    skippedVectorStage = true;
+                    continue;
+                }
+
                 try
                 {
                     var outcome = await stage.ExecuteAsync(ctx, ct);
                     report.Stages.Add(outcome);
+                    if (outcome.Succeeded && outcome.Affected > 0 && CorpusMutatingStages.Contains(stage.Name))
+                        mutatedThisPass = true;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -156,6 +199,17 @@ public sealed class MaintenanceOrchestrator : IMaintenanceRunner
                 {
                     report.Stages.Add(new StageOutcome(stage.Name, 0, ex.Message));
                 }
+            }
+
+            if (_store is not null
+                && !ct.IsCancellationRequested
+                && onlyNames is null
+                && skipNames is null
+                && !skippedVectorStage
+                && !report.Failures.Any()
+                && report.AffectedBy(MaintenanceStep.ForgetIntegrity) == 0)
+            {
+                await _store.SetLastMaintainedAtAsync(repoId, passStartedAt, ct);
             }
 
             report.CompletedAt = DateTime.UtcNow;

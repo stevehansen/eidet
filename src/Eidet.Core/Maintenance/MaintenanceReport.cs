@@ -31,6 +31,13 @@ public sealed class MaintenanceRequest
     public int ObservationRetentionDays { get; init; } = 90;
     public ISet<MaintenanceStep>? OnlyStages { get; init; }
     public ISet<MaintenanceStep>? SkipStages { get; init; }
+
+    /// <summary>
+    /// When true (scheduled runs), skips full-corpus vector-scan stages (<c>DedupSweep</c>,
+    /// <c>ForgetIntegrity</c>) if the repo has not changed since the last clean full pass and no
+    /// earlier stage in this pass mutated the corpus. Manual runs default to false.
+    /// </summary>
+    public bool Incremental { get; init; }
 }
 
 public sealed class MaintenanceReport

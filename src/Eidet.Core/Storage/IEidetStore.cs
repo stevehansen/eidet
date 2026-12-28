@@ -95,6 +95,28 @@ public interface IEidetStore
         Task.CompletedTask;
 
     /// <summary>
+    /// UTC instant of the start of the last clean full maintenance pass (<c>RepoUsage.LastMaintainedAt</c>),
+    /// or null if never maintained. Default null so fakes need not opt in.
+    /// </summary>
+    Task<DateTime?> GetLastMaintainedAtAsync(string repoId, CancellationToken ct = default) =>
+        Task.FromResult<DateTime?>(null);
+
+    /// <summary>
+    /// Advance the maintenance watermark on the repo's usage anchor monotonically (JS-patch like
+    /// <see cref="SetLastReflectedAtAsync"/>, never disturbing the usage time series or original-path
+    /// mapping). Default no-op for fakes.
+    /// </summary>
+    Task SetLastMaintainedAtAsync(string repoId, DateTime whenUtc, CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    /// <summary>
+    /// Latest UTC timestamp of any corpus addition (<c>CreatedAt</c>) or invalidation (<c>ValidUntil</c>)
+    /// in the repo, or null if the repo has no memories. Default null so fakes need not opt in.
+    /// </summary>
+    Task<DateTime?> GetLatestCorpusChangeAtAsync(string repoId, CancellationToken ct = default) =>
+        Task.FromResult<DateTime?>(null);
+
+    /// <summary>
     /// The git-intake watermark (<c>RepoUsage.GitIntakeLastSha</c>): SHA of the repo tip at the
     /// end of the last non-dry git-history intake run, or null if never run. Drives the
     /// incremental <c>Since</c> default. Default null so fakes need not opt in.

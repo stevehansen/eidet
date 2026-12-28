@@ -32,6 +32,13 @@ public class RepoUsage
     public DateTime? LastReflectedAt { get; set; }
 
     /// <summary>
+    /// UTC instant of the start of the last clean full maintenance pass for this repo; null = never
+    /// maintained. Drives incremental scheduled maintenance so unchanged repos skip full-corpus
+    /// vector scans (<c>DedupSweep</c>, <c>ForgetIntegrity</c>).
+    /// </summary>
+    public DateTime? LastMaintainedAt { get; set; }
+
+    /// <summary>
     /// Git-intake watermark: SHA of the repo tip at the end of the last non-dry git-history
     /// intake run; null = never run. Drives the incremental <c>Since</c> default so re-runs
     /// only examine new commits.

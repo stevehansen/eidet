@@ -364,6 +364,33 @@ public class AlphaLearningTests
         Assert.Equal(0.5, store.GetEntry("neighbor")!.LastLexShare!.Value, precision: 9);
     }
 
+    [Fact]
+    public async Task RepeatedRecallsWithinCooldown_PatchAccessOnlyOnce()
+    {
+        var store = new AlphaLearningStore();
+        store.SetArm(SearchArm.Lexical, ("m1", 7.0));
+        store.SetArm(SearchArm.Vector);
+        store.Seed(Entry("m1", lastLexShare: null));
+        // Bypass recall cache via a dummy remote or distinct query text so RecallInternalAsync executes full fusion.
+        var svc = new MemoryService(store);
+
+        await svc.RecallAsync("repo-a", "first query");
+        await WaitUntilAsync(() => store.GetEntry("m1")!.AccessCount == 1);
+
+        await svc.RecallAsync("repo-a", "second query");
+        await svc.RecallAsync("repo-a", "third query");
+        await Task.Delay(50);
+
+        Assert.Equal(1, store.GetEntry("m1")!.AccessCount);
+
+        // Once LastAccessedAt is older than the cooldown (and a fresh service has no in-memory cooldown), patching resumes.
+        store.GetEntry("m1")!.LastAccessedAt = DateTime.UtcNow - MemoryService.AccessPatchCooldown - TimeSpan.FromMinutes(1);
+        var svc2 = new MemoryService(store);
+        await svc2.RecallAsync("repo-a", "after cooldown");
+        await WaitUntilAsync(() => store.GetEntry("m1")!.AccessCount == 2);
+        Assert.Equal(2, store.GetEntry("m1")!.AccessCount);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 2000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
